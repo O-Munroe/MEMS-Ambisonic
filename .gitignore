@@ -1,0 +1,19 @@
+# FPGA (Gowin/Tang Nano)
+impl/
+stdout/
+*.log
+*.jtag
+
+# Firmware (Teensy/Arduino)
+.pio/
+build/
+*.hex
+*.bin
+
+# Mechanics (CAD)
+# Si vous utilisez Fusion 360 ou Solidworks, évitez les fichiers de lock
+*.lck
+*.tmp
+
+# System
+.DS_Store
