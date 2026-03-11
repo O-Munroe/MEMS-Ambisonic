@@ -1,19 +1,15 @@
 module top (
-    input  clk,              // 27MHz physique
-    input  pdm_data_12,      // Entrée Physique Pin 80 (Mic 1 et 2)
-    input  pdm_data_34,      // Entrée Physique Pin 81 (Mic 3 et 4)
-    output reg pdm_clk,      // Horloge vers les 4 micros (~3.072 MHz)
-    output [5:0] led         // Visualisation (Niveaux audio)
+    input  clk,              // 27MHz from onboard osc
+    input  [3:0] pdm_data,   // Pins 31, 32, 48, 49 (from the 4 arms)
+    output reg pdm_clk = 0,  // Pin 70 (Yellow wire)
+    output [5:0] led         
 );
 
-    // --- 1. Horloge Maître (PLL) ---
+    // --- 1. Master Clock (54 MHz) ---
     wire clk_54;
-    Gowin_rPLL ma_pll (
-        .clkin(clk),
-        .clkout(clk_54)      // Sortie 54 MHz
-    );
+    Gowin_rPLL ma_pll (.clkin(clk), .clkout(clk_54));
 
-    // --- 2. Générateur d'horloge PDM (Division par 18) ---
+    // --- 2. PDM Clock Generator (3 MHz) ---
     reg [4:0] div_count = 0;
     always @(posedge clk_54) begin
         if (div_count == 8) begin
@@ -22,28 +18,34 @@ module top (
         end else div_count <= div_count + 1;
     end
 
-    // --- 3. Instanciation des 4 Filtres CIC ---
-    // On crée 4 sorties audio de 16 bits chacune
-    wire [15:0] pcm_1, pcm_2, pcm_3, pcm_4;
-    wire ready; // Signal de synchronisation (commun aux 4)
 
-// --- 4 Channel Ambisonic Array ---
-    
-    // Pair 1 (Pin 80)
-    cic_filter #(.EDGE(0)) mic_L1 (.clk(pdm_clk), .pdm_data(pdm_data_12), .pcm_out(pcm_1), .pcm_valid(ready));
-    cic_filter #(.EDGE(1)) mic_R2 (.clk(pdm_clk), .pdm_data(pdm_data_12), .pcm_out(pcm_2));
+// --- 3. Discrete CIC Filters ---
+    wire [15:0] pcm [3:0];
+    wire [3:0] valids; // Array to catch all valid signals
 
-    // Pair 2 (Pin 81)
-    cic_filter #(.EDGE(0)) mic_L3 (.clk(pdm_clk), .pdm_data(pdm_data_34), .pcm_out(pcm_3));
-    cic_filter #(.EDGE(1)) mic_R4 (.clk(pdm_clk), .pdm_data(pdm_data_34), .pcm_out(pcm_4));
+    genvar i;
+    generate
+        for (i = 0; i < 4; i = i + 1) begin : mic_channels
+            cic_filter mic_inst (
+                .clk(pdm_clk), 
+                .resetn(pll_lock)
+                .pdm_data(pdm_data[i]), 
+                .pcm_out(pcm[i]),
+                .pcm_valid(valids[i]) // Each gets its own bit
+            );
+        end
+    endgenerate
 
-    // --- 4. Visualisation sur les LEDs ---
-    // On affiche le niveau du Mic 1 sur les 6 LEDs pour tester
-    assign led[0] = (pcm_1 > 16'h1000) ? 0 : 1;
-    assign led[1] = (pcm_1 > 16'h2000) ? 0 : 1;
-    assign led[2] = (pcm_1 > 16'h4000) ? 0 : 1;
-    assign led[3] = (pcm_1 > 16'h6000) ? 0 : 1;
-    assign led[4] = (pcm_1 > 16'h8000) ? 0 : 1;
-    assign led[5] = (pcm_1 > 16'hA000) ? 0 : 1;
+    // Use only the first valid signal as the master sync
+    wire pcm_ready = valids[0];
+
+    // --- 4. Level Visualization (Mic 1) ---
+    wire [15:0] abs_pcm0 = pcm[0][15] ? (~pcm[0] + 1) : pcm[0];
+    assign led = ~( {6{abs_pcm0 > 16'h0200}} & 6'b000001 |
+                    {6{abs_pcm0 > 16'h0800}} & 6'b000011 |
+                    {6{abs_pcm0 > 16'h2000}} & 6'b000111 |
+                    {6{abs_pcm0 > 16'h4000}} & 6'b001111 |
+                    {6{abs_pcm0 > 16'h6000}} & 6'b011111 |
+                    {6{abs_pcm0 > 16'h7F00}} & 6'b111111 );
 
 endmodule

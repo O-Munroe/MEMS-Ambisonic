@@ -13,17 +13,14 @@ module cic_filter #(
     // --- Data Capture Logic ---
     // We capture the data on a internal register to ensure timing stability
     reg captured_bit;
-    always @(posedge clk or negedge clk) begin
-        if (EDGE == 0) begin
-            if (clk) captured_bit <= pdm_data; // Capture on High
-        end else begin
-            if (!clk) captured_bit <= pdm_data; // Capture on Low
-        end
+    // Simplified Capture for 4 discrete wires
+    always @(posedge clk) begin
+        captured_bit <= pdm_data;
     end
 
     // --- Integrator Stage ---
     reg [24:0] int1, int2, int3;
-    wire [24:0] data_in = captured_bit ? 25'd1 : 25'sd0;
+    wire [24:0] data_in = captured_bit ? 25'd1 : -25'sd1;
 
     // Use the PDM clock to drive the integration
     always @(posedge clk or negedge resetn) begin
@@ -36,21 +33,25 @@ module cic_filter #(
         end
     end
 
-    // --- Décimation & Étage Peigne (Comb) ---
+    // --- Down sampling and Comb Filtering ---
     reg [5:0] count;
-    reg [24:0] d1, d1_old, d2, d2_old, d3, d3_old;
+    reg [24:0] d1_old, d2_old, d3_old;
     reg [24:0] c1, c2, c3;
 
     always @(posedge clk or negedge resetn) begin
         if (!resetn) begin
             count <= 0;
             pcm_valid <= 0;
+            // Clear the valid/control signals asynchronously
+            pcm_out <= 0;
         end else begin
-            pcm_valid <= 0;
+            pcm_valid <= 0; // Default state
+            
             if (count == DECIMATION_RATIO - 1) begin
                 count <= 0;
                 
-                // Différenciation (Comb)
+                // --- Synchronous Comb Arithmetic ---
+                // Differentiation (Comb)
                 c1 <= int3 - d1_old;
                 d1_old <= int3;
                 
@@ -60,9 +61,12 @@ module cic_filter #(
                 c3 <= c2 - d3_old;
                 d3_old <= c2;
                 
-                // Sortie finale (tronquée à 16 bits)
-                pcm_out <= c3[24:9]; 
+                // --- Final Output Selection ---
+                // Shifting for <100dB SPL target. 
+                // Using [18:3] gives you more "zoom" on quiet sounds.
+                pcm_out <= c3[18:3];  
                 pcm_valid <= 1;
+                
             end else begin
                 count <= count + 1;
             end
